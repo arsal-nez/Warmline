@@ -100,3 +100,75 @@ button:hover {
   margin-top: 18vh;
   text-align: center;
 }
+
+/* Forms + cards (collection / shelter views) */
+.stack {
+  display: grid;
+  gap: 12px;
+  max-width: 420px;
+  margin: 20px 0;
+}
+
+.stack label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.stack select,
+.stack input {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid #28385c;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+}
+
+.error {
+  color: var(--danger);
+}
+
+.cards {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--surface-2);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+
+.badge {
+  margin-left: auto;
+  font-size: 0.75rem;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.urgency-high,
+.urgency-critical {
+  background: rgba(255, 107, 107, 0.18);
+  color: #ffb3b3;
+}
+
+.urgency-medium {
+  background: rgba(255, 180, 84, 0.18);
+  color: var(--accent);
+}
+
+.urgency-low {
+  background: rgba(90, 209, 160, 0.18);
+  color: var(--accent-2);
+}

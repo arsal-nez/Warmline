@@ -30,6 +30,11 @@ export function useAuth(): AuthState {
   return ctx;
 }
 
+/** The current session without requiring a provider — null when unwrapped. */
+export function useOptionalSession(): Session | null {
+  return useContext(AuthContext)?.session ?? null;
+}
+
 export function AuthProvider({
   children,
   configured,
