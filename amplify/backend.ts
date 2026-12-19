@@ -1,10 +1,12 @@
 import { defineBackend } from "@aws-amplify/backend";
 import { WarmlineEventsApi } from "../infra/lib/events-api.js";
 import { WarmlineHttpApi } from "../infra/lib/http-api.js";
+import { WarmlinePhotos } from "../infra/lib/photos-bucket.js";
 import { WarmlineTable } from "../infra/lib/table.js";
 import { auth } from "./auth/resource.js";
 import { claimBundleFn } from "./functions/claim-bundle/resource.js";
 import { claimRunFn } from "./functions/claim-run/resource.js";
+import { presignedUploadFn } from "./functions/presigned-upload/resource.js";
 
 /**
  * Warmline backend. Amplify Gen 2 provides Cognito (auth) and the deploy
@@ -16,12 +18,19 @@ const backend = defineBackend({
   auth,
   claimBundleFn,
   claimRunFn,
+  presignedUploadFn,
 });
 
 const stack = backend.createStack("warmline-core");
 
 // Single source of truth.
 const data = new WarmlineTable(stack, "WarmlineData");
+
+// Private photo bucket (presigned uploads).
+const photos = new WarmlinePhotos(stack, "WarmlinePhotos");
+photos.bucket.grantPut(backend.presignedUploadFn.resources.lambda);
+photos.bucket.grantRead(backend.presignedUploadFn.resources.lambda);
+backend.presignedUploadFn.addEnvironment("PHOTOS_BUCKET", photos.bucket.bucketName);
 
 // Serverless WebSockets for live updates.
 const events = new WarmlineEventsApi(stack, "WarmlineEvents", {
@@ -46,6 +55,7 @@ const api = new WarmlineHttpApi(stack, "WarmlineApi", {
   routes: {
     "POST /claim-bundle": backend.claimBundleFn.resources.lambda,
     "POST /claim-run": backend.claimRunFn.resources.lambda,
+    "POST /presigned-upload": backend.presignedUploadFn.resources.lambda,
   },
 });
 
@@ -57,5 +67,6 @@ backend.addOutput({
     eventsHttpEndpoint: events.httpEndpoint,
     eventsRealtimeEndpoint: events.realtimeEndpoint,
     eventsApiKey: events.apiKey,
+    photosBucket: photos.bucket.bucketName,
   },
 });

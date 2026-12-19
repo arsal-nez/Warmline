@@ -5,12 +5,14 @@
  */
 import { App, Stack } from "aws-cdk-lib";
 import { WarmlineEventsApi } from "../lib/events-api.js";
+import { WarmlinePhotos } from "../lib/photos-bucket.js";
 import { WarmlineTable } from "../lib/table.js";
 
 const app = new App();
 const stack = new Stack(app, "WarmlineInfra");
 
 new WarmlineTable(stack, "WarmlineData");
+new WarmlinePhotos(stack, "WarmlinePhotos");
 
 // Placeholder identity values: the standalone app exists only to synth-verify
 // the constructs offline; the real user pool is wired in amplify/backend.ts.

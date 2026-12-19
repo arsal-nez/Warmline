@@ -9,3 +9,4 @@ export * from "./lib/http.js";
 export * from "./lib/publish.js";
 export * from "./handlers/claim-bundle.js";
 export * from "./handlers/claim-run.js";
+export * from "./handlers/presigned-upload.js";
