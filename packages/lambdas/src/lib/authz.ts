@@ -2,6 +2,7 @@
  * Authorization from Cognito claims. Every mutating handler checks the caller's
  * group and, where relevant, that they own the entity they are mutating.
  */
+import type { Role } from "@warmline/shared";
 import { ForbiddenError } from "./errors.js";
 
 export interface Claims {
@@ -12,9 +13,8 @@ export interface Claims {
   username?: string;
 }
 
-/** The four Warmline roles, as Cognito groups. */
-export const ROLES = ["collection", "shelter", "runner", "organizer"] as const;
-export type Role = (typeof ROLES)[number];
+export type { Role } from "@warmline/shared";
+export { ROLES } from "@warmline/shared";
 
 /**
  * Parse claims from an API Gateway / AppSync authorizer claims object. The
