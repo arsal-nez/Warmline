@@ -39,6 +39,9 @@ aws-exports.js
 coverage/
 *.log
 
+# Superpowers execution workspace (ledger is scratch; git history is the record)
+.superpowers/
+
 # OS / editor
 .DS_Store
 Thumbs.db

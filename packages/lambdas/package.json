@@ -1,0 +1,10 @@
+{
+  "name": "@warmline/lambdas",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@warmline/shared": "*",
+    "zod": "^3.24.1"
+  }
+}

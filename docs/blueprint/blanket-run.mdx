@@ -1,0 +1,588 @@
+---
+title: "Blanket Run — AWS multi-agent project blueprint"
+description: "Turn donated blankets and jackets into routed deliveries. One guarded DynamoDB source of truth, shared by a human loop and a Strands agent loop on Bedrock AgentCore."
+date: "2026-12-20"
+stack: [Amplify, Lambda, DynamoDB, AppSync Events, Bedrock AgentCore, Strands Agents, Amazon Location Service]
+tags: [aws, serverless, multi-agent, agentic-ai, distributed-systems, social-impact]
+---
+
+# Blanket Run
+
+A volunteer group collects donated blankets and jackets at a few drop-off points, and nearby shelters need them tonight. Blanket Run turns that pile into routed deliveries: it shows what each collection point holds, what nearby shelters have asked for, and which pickups volunteers have claimed. The hard part is not the UI. It is keeping a shared, fast-changing stock count honest when many people act on it at once, from phones with patchy signal, while physical reality keeps drifting away from the database.
+
+> **Note on the code.** The snippets below are reference skeletons. Pin and verify versions: `strands-agents>=1.25`, `bedrock-agentcore[strands-agents]>=1.2`, `@aws-sdk/client-dynamodb` v3, `aws-cdk-lib` v2. The Strands and AgentCore APIs move quickly, so check them against the current docs before shipping.
+
+---
+
+## The problem it solves
+
+Today this coordination happens over WhatsApp groups and a shared spreadsheet, and it breaks in predictable ways: two volunteers drive to pick up the same bundle, a shelter's need is already met by the time someone arrives, donations sit uncounted while a shelter three streets away goes short, and nobody has a live picture of who has what.
+
+Blanket Run gives three groups of people one shared, live view:
+
+- **Collection points** log what they hold, by rough type and count (adult jackets, kids' blankets, sleeping bags), with a photo.
+- **Shelters** post what they need, how urgently, and how much, and update it as the night changes.
+- **Volunteers** see open pickups, claim one, and get a route that collects from the right points and delivers to the right shelters.
+
+---
+
+## End to end: what each person sees
+
+One responsive web app (installable as a PWA) with three role-based views on the same live data. Every change by any person reaches the others in under a second.
+
+- **Collection point volunteer.** Snaps a photo of a new donation bag. An intake agent reads it and proposes structured items ("4 adult jackets, 2 kids' blankets, good condition"); the volunteer confirms, and stock updates.
+- **Shelter coordinator.** Posts needs in plain language or by tapping categories. Sees which needs are open, reserved with an ETA, or fulfilled, and can change a need at any moment, even while a volunteer is driving to them.
+- **Runner.** Sees a map of open runs, taps "claim", gets an optimized route, and confirms each handoff with a photo and a geofence check. If signal drops mid-route, the app keeps working and reconciles on reconnect.
+- **Organizer.** Watches a live dashboard: stock by point, unmet need weighted by urgency, runs in progress, and an audit log of every stock change.
+
+---
+
+## Architecture at a glance
+
+The whole design turns on one rule: there is a single source of truth (DynamoDB), and nothing writes to it directly. Every change, human or agent, goes through AWS Lambda functions that use DynamoDB conditional and transactional writes. Two loops share that truth, and because both pass through one narrow gate, no agent and no race can corrupt the count.
+
+```mermaid
+flowchart TB
+  subgraph bus[AWS AppSync Events - live updates to every client]
+  end
+  clients["Amplify PWA<br/>4 role views, offline-first"]
+  lambda["AWS Lambda<br/>guarded writes, the only writer"]
+  ddb[("Amazon DynamoDB<br/>single-table + Streams<br/>source of truth")]
+  s3["Amazon S3<br/>photos"]
+  subgraph brain[Amazon Bedrock AgentCore - the agent brain]
+    agents["Strands agents<br/>6 specialists"]
+    gw["Gateway (MCP)<br/>Lambda as tools"]
+    mem["Memory"]
+    models["Bedrock models<br/>Nova / Claude"]
+    loc["Amazon Location<br/>route optimize"]
+  end
+  bus -->|push| clients
+  clients -->|claim| lambda
+  lambda -->|conditional writes| ddb
+  ddb -->|photos| s3
+  ddb -->|Streams: change events| brain
+  brain -->|act via guarded tools| lambda
+```
+
+| AWS service | Role in Blanket Run |
+| --- | --- |
+| AWS Amplify (Gen 2) | TypeScript full-stack backend, hosting, offline-first data for the PWA (open source) |
+| Amazon Cognito | Sign-in and role-based access across the four views |
+| AWS AppSync Events | Serverless WebSockets; broadcasts live stock, claims, and needs |
+| AWS Lambda | The only writer; guarded conditional and transactional writes; also the agents' tools |
+| Amazon DynamoDB | Single-table source of truth; Streams emit every change as an event |
+| Amazon S3 | Donation and delivery-proof photos via presigned uploads |
+| Strands Agents SDK | AWS open-source multi-agent orchestration, Apache-2.0 (swarm, graph, A2A) |
+| Amazon Bedrock AgentCore | Runtime, Gateway (Lambda to MCP), Memory, Identity, Observability |
+| Amazon Bedrock | Models: Amazon Nova (multimodal intake) and Claude (reasoning and drafting) |
+| Amazon Location Service | Route optimization (Optimize Waypoints), geofences, maps |
+| Amazon EventBridge + SNS/SES | Event bus and notifications to volunteers and shelters |
+| AWS Lambda Powertools | Idempotency utility, structured logging, tracing (open source) |
+| AWS CDK | Infrastructure as code for the whole stack |
+
+---
+
+## The multi-agent brain
+
+Six specialists built on the **Strands Agents SDK** (AWS open source, Apache-2.0) and hosted on **Amazon Bedrock AgentCore** (GA October 2025). They talk over the **A2A** protocol and reach the backend over **MCP**, so the design uses the current generation of agent infrastructure rather than a bespoke loop.
+
+| Agent | What it does | Model | Pattern |
+| --- | --- | --- | --- |
+| Dispatcher | Reads each event, picks specialists, consolidates output | Claude | Coordinator; agents as tools; A2A |
+| Intake | Turns a donation photo into structured, counted items | Amazon Nova | Tool agent in a graph |
+| Matching | Maps shelter needs to stock with fairness and urgency | Claude | Specialist as a tool |
+| Routing | Builds optimized multi-stop pickup and delivery runs | Claude + Location | Tool agent |
+| Steward | Watches Streams for conflicts, ghost stock, drift | Claude | Event-driven swarm member |
+| Comms | Drafts shelter and volunteer messages | Claude | Specialist as a tool |
+
+The discipline: agents propose, the guard disposes. An agent enacts a decision only by calling a Lambda tool whose conditional write fails if the world moved on since the agent read it. Routing every agent action through the same optimistic-concurrency gate is what makes the autonomy safe.
+
+---
+
+## The six hard parts
+
+### Hard part 0 (yours): two volunteers claim the same bundle
+
+Optimistic concurrency on DynamoDB. Each bundle carries a `version` and a `claimStatus`. A claim is a conditional `UpdateItem`; DynamoDB serializes per-item writes, so exactly one wins and the loser gets `ConditionalCheckFailedException`. Multi-bundle claims use `TransactWriteItems` with a `ClientRequestToken` so a retry cannot double-apply. See the working reference below.
+
+### Hard part 1: a shelter's need changes mid-route
+
+Needs are versioned, and claiming places a **soft reservation** with a TTL, not a hard deduction. An Amazon Location **geofence** plus the runner ETA defines a commitment window. Change before entry triggers a reroute (swarm); change after holds the reservation and redirects surplus on arrival.
+
+### Hard part 2: ghost inventory and chain of custody
+
+An **event-sourced ledger**. DynamoDB Streams turn every change into an immutable event; the Steward Agent reconciles the running count against physical confirmations (scans, handoff photos with geofence stamps). Each correction is idempotent, keyed by event id, so replaying a shard never double-counts. Custody is a chain of signed handoff events.
+
+### Hard part 3: fair allocation under scarcity
+
+The Matching Agent runs a **fair-allocation policy**, not greedy matching, weighing urgency (weather, overnight temperature), shelter size and coverage, and distance, with per-shelter caps. The organizer can override; the decision and reasons are logged.
+
+### Hard part 4: messy donations, fuzzy needs
+
+The Intake Agent uses Amazon Nova multimodal vision to turn a photo into structured, counted, condition-tagged items. Matching is **semantic**: needs and stock are embedded as vectors (Bedrock embeddings) so "warm things for kids" finds "children's fleece blankets."
+
+### Hard part 5: offline-first reliability in the field
+
+Amplify's offline-first data layer with **optimistic UI**. Claims and confirmations queue locally and sync on reconnect; the server-side conditional writes are the referee, so divergence is resolved as last-writer-wins plus the version guard, surfaced to the user as "this bundle was taken while you were offline."
+
+---
+
+## Data model and the claim lifecycle
+
+One DynamoDB table holds every entity. A GSI serves cross-cutting views. The `version` attribute powers every conditional write.
+
+| Entity | PK | SK | Key attributes |
+| --- | --- | --- | --- |
+| Collection point | `POINT#id` | `META` | name, geo |
+| Inventory bundle | `POINT#id` | `BUNDLE#id` | type, count, condition, `version`, claimStatus |
+| Shelter | `SHELTER#id` | `META` | name, geo, geofence |
+| Need | `SHELTER#id` | `NEED#id` | type, qty, urgency, `version`, status |
+| Run | `RUN#id` | `META` | runner, status, stops |
+| Reservation | `RUN#id` | `RESV#bundleId` | TTL, state |
+| Ledger event | `LEDGER#date` | `EVT#ts#id` | delta, actor, eventId |
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Available
+  Available --> Reserved: claim (conditional write)
+  Reserved --> InTransit: pick up
+  InTransit --> Delivered: handoff + geofence
+  Reserved --> Available: TTL expiry / shelter cancels
+  Available --> Available: Steward reconciles ghost stock
+  Delivered --> [*]
+```
+
+Every transition is a conditional write and a ledger event; a stale actor's write fails and is reconciled.
+
+---
+
+## The single-day build
+
+The same plan, compressed into one focused day. Keep a working system at every checkpoint: a walking skeleton first, then depth. Times are a guide, not a contract.
+
+1. **Hour 0 to 2 — skeleton and hard part 0.** `cdk deploy` the DynamoDB single-table (streams on), Cognito, the first Lambda, and the AppSync Events API. Wire the Amplify PWA shell. Checkpoint: two browser tabs race to claim one bundle and exactly one wins, live over WebSockets.
+2. **Hour 2 to 4 — intake and inventory.** S3 presigned uploads, the Intake Agent on Nova turning a photo into items, collection-point and shelter views, needs posting.
+3. **Hour 4 to 6 — agents and routing.** Stand up the Strands agents on AgentCore, expose Lambda tools through the Gateway as MCP, add Matching and Routing, and generate a real multi-stop run with Location Service Optimize Waypoints.
+4. **Hour 6 to 8 — the hard parts.** Reservations with TTL and geofence reroute (HP1), the ledger and Steward reconciliation via Streams (HP2), fair allocation (HP3), Amplify offline-first optimistic UI (HP5).
+5. **Hour 8 to 10 — dashboard and ship.** Organizer dashboard, AgentCore Observability, seed demo data, deploy on Amplify Hosting, and record a demo of the race, the reroute, and the reconciliation.
+
+Everything is serverless and pay-per-use, so demo-scale cost is near zero and the whole stack is one CDK deploy.
+
+---
+
+## Skeletons and working references
+
+### 1. CDK stack (TypeScript)
+
+```typescript
+// lib/blanket-run-stack.ts
+import * as cdk from "aws-cdk-lib";
+import { Construct } from "constructs";
+import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as lambda from "aws-cdk-lib/aws-lambda";
+import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
+import * as s3 from "aws-cdk-lib/aws-s3";
+
+export class BlanketRunStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+
+    // Single-table design, streams on for the Steward reconciliation loop.
+    const table = new dynamodb.Table(this, "BlanketRun", {
+      partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "sk", type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      stream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES,
+      timeToLiveAttribute: "ttl", // auto-expire stale reservations
+    });
+
+    table.addGlobalSecondaryIndex({
+      indexName: "gsi1",
+      partitionKey: { name: "gsi1pk", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "gsi1sk", type: dynamodb.AttributeType.STRING },
+    });
+
+    const photos = new s3.Bucket(this, "Photos", {
+      cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: ["*"], allowedHeaders: ["*"] }],
+    });
+
+    const fn = (name: string, entry: string) =>
+      new NodejsFunction(this, name, {
+        entry,
+        runtime: lambda.Runtime.NODEJS_20_X,
+        environment: { TABLE: table.tableName, PHOTOS: photos.bucketName },
+        bundling: { minify: true },
+      });
+
+    const claimBundle = fn("ClaimBundle", "src/handlers/claim-bundle.ts");
+    const claimRun = fn("ClaimRun", "src/handlers/claim-run.ts");
+    const steward = fn("Steward", "src/handlers/steward.ts");
+
+    table.grantReadWriteData(claimBundle);
+    table.grantReadWriteData(claimRun);
+    table.grantReadWriteData(steward);
+
+    // Steward reacts to every committed change.
+    steward.addEventSource(
+      new cdk.aws_lambda_event_sources.DynamoEventSource(table, {
+        startingPosition: lambda.StartingPosition.LATEST,
+        batchSize: 10,
+        retryAttempts: 3,
+        bisectBatchOnError: true,
+      }),
+    );
+
+    // AppSync Events API (serverless WebSockets) is added as an L1/L2 construct
+    // or via Amplify Gen 2 defineBackend; publish from Lambda with the Events SDK.
+  }
+}
+```
+
+### 2. Hard part 0 — the double-claim race (the working reference)
+
+```typescript
+// src/handlers/claim-bundle.ts
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+
+const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const TABLE = process.env.TABLE!;
+
+interface ClaimInput {
+  pointId: string;
+  bundleId: string;
+  runId: string;
+  volunteerId: string;
+  expectedVersion: number; // the version the client last saw
+}
+
+export async function claimBundle(input: ClaimInput) {
+  try {
+    const res = await ddb.send(
+      new UpdateCommand({
+        TableName: TABLE,
+        Key: { pk: `POINT#${input.pointId}`, sk: `BUNDLE#${input.bundleId}` },
+        // The guard: only succeed if nobody holds it AND the version matches.
+        ConditionExpression:
+          "attribute_not_exists(claimedBy) AND #v = :expected AND claimStatus = :available",
+        UpdateExpression:
+          "SET claimedBy = :vol, claimRun = :run, claimStatus = :reserved, #v = #v + :one, updatedAt = :now",
+        ExpressionAttributeNames: { "#v": "version" },
+        ExpressionAttributeValues: {
+          ":vol": input.volunteerId,
+          ":run": input.runId,
+          ":reserved": "RESERVED",
+          ":available": "AVAILABLE",
+          ":expected": input.expectedVersion,
+          ":one": 1,
+          ":now": new Date().toISOString(),
+        },
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    await publishLive(`point/${input.pointId}`, { type: "BUNDLE_CLAIMED", bundle: res.Attributes });
+    return { ok: true, bundle: res.Attributes };
+  } catch (err: any) {
+    if (err.name === "ConditionalCheckFailedException") {
+      // Someone else won the race, or the client's version was stale.
+      return { ok: false, reason: "ALREADY_CLAIMED" };
+    }
+    throw err;
+  }
+}
+
+// Stub: publish to AppSync Events so every client updates within ~1s.
+async function publishLive(channel: string, payload: unknown) {
+  // import { events } from "aws-amplify/data"; await events.post(channel, payload);
+}
+```
+
+### 3. Multi-bundle run claim — atomic + idempotent
+
+```typescript
+// src/handlers/claim-run.ts
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { randomUUID } from "crypto";
+
+const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const TABLE = process.env.TABLE!;
+
+interface Bundle { pointId: string; bundleId: string; expectedVersion: number }
+
+export async function claimRun(runId: string, volunteerId: string, bundles: Bundle[]) {
+  const ttl = Math.floor(Date.now() / 1000) + 60 * 60; // reservation expires in 1h
+  try {
+    await ddb.send(
+      new TransactWriteCommand({
+        // Idempotent: a retry with the same token has no extra effect.
+        ClientRequestToken: `claim#${runId}#${volunteerId}`,
+        TransactItems: bundles.map((b) => ({
+          Update: {
+            TableName: TABLE,
+            Key: { pk: `POINT#${b.pointId}`, sk: `BUNDLE#${b.bundleId}` },
+            ConditionExpression:
+              "attribute_not_exists(claimedBy) AND #v = :expected",
+            UpdateExpression:
+              "SET claimedBy = :vol, claimRun = :run, claimStatus = :reserved, #v = #v + :one, #ttl = :ttl",
+            ExpressionAttributeNames: { "#v": "version", "#ttl": "ttl" },
+            ExpressionAttributeValues: {
+              ":vol": volunteerId, ":run": runId, ":reserved": "RESERVED",
+              ":expected": b.expectedVersion, ":one": 1, ":ttl": ttl,
+            },
+          },
+        })),
+      }),
+    );
+    return { ok: true };
+  } catch (err: any) {
+    // Whole transaction rolls back if any bundle was taken or version-stale.
+    if (err.name === "TransactionCanceledException") {
+      return { ok: false, reason: "RUN_CONFLICT", reasons: err.CancellationReasons };
+    }
+    throw err;
+  }
+}
+```
+
+### 4. Hard part 2 — Steward reconciliation from DynamoDB Streams
+
+```typescript
+// src/handlers/steward.ts
+import type { DynamoDBStreamEvent } from "aws-lambda";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { unmarshall } from "@aws-sdk/util-dynamodb";
+
+const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const TABLE = process.env.TABLE!;
+
+export async function handler(event: DynamoDBStreamEvent) {
+  for (const record of event.Records) {
+    if (!record.dynamodb?.NewImage) continue;
+    const item = unmarshall(record.dynamodb.NewImage as any);
+    if (!String(item.sk).startsWith("BUNDLE#")) continue;
+
+    // Append an immutable ledger event, keyed by the stream event id so a
+    // replayed shard never double-counts (idempotent on the same eventID).
+    const eventId = record.eventID!;
+    await ddb.send(
+      new PutCommand({
+        TableName: TABLE,
+        Item: {
+          pk: `LEDGER#${new Date().toISOString().slice(0, 10)}`,
+          sk: `EVT#${Date.now()}#${eventId}`,
+          eventId,
+          entity: item.sk,
+          claimStatus: item.claimStatus,
+          version: item.version,
+          actor: item.claimedBy ?? "system",
+        },
+        ConditionExpression: "attribute_not_exists(sk)", // dedupe
+      }),
+    ).catch((e) => { if (e.name !== "ConditionalCheckFailedException") throw e; });
+
+    // Drift check: if a physical scan contradicts the digital count, the
+    // Steward agent is invoked to propose a correction (via a guarded tool).
+    // await invokeStewardAgent(item);
+  }
+}
+```
+
+### 5. Strands agents on Bedrock AgentCore (Python)
+
+```python
+# agents/tools.py  -- the guarded backend, exposed to agents as tools.
+# In production these call the same Lambda functions through the AgentCore
+# Gateway (Lambda -> MCP). Here they are shown as @tool for local dev.
+from strands import tool
+import boto3, json
+
+lambda_client = boto3.client("lambda")
+
+def _invoke(fn: str, payload: dict) -> dict:
+    r = lambda_client.invoke(FunctionName=fn, Payload=json.dumps(payload).encode())
+    return json.loads(r["Payload"].read())
+
+@tool
+def claim_bundle(point_id: str, bundle_id: str, run_id: str,
+                 volunteer_id: str, expected_version: int) -> dict:
+    """Reserve a bundle. Fails safely if already claimed or version is stale."""
+    return _invoke("ClaimBundle", {
+        "pointId": point_id, "bundleId": bundle_id, "runId": run_id,
+        "volunteerId": volunteer_id, "expectedVersion": expected_version,
+    })
+
+@tool
+def optimize_route(start: dict, stops: list[dict]) -> dict:
+    """Sequence pickup/delivery stops with Amazon Location Optimize Waypoints."""
+    loc = boto3.client("geo-routes")
+    resp = loc.optimize_waypoints(
+        Origin=[start["lng"], start["lat"]],
+        Waypoints=[{"Position": [s["lng"], s["lat"]], "Id": s["id"]} for s in stops],
+        OptimizeSequencingFor="FastestRoute",
+        Traffic={"Usage": "UseTrafficData"},
+    )
+    return resp
+```
+
+```python
+# agents/brain.py  -- six specialists coordinated by a dispatcher.
+from strands import Agent
+from strands.models import BedrockModel
+from agents.tools import claim_bundle, optimize_route
+
+nova = BedrockModel(model_id="amazon.nova-pro-v1:0")
+claude = BedrockModel(model_id="anthropic.claude-sonnet-4-5")
+
+intake = Agent(
+    name="intake", model=nova,
+    system_prompt="Read a donation photo. Output structured, counted, "
+                  "condition-tagged items as JSON. Never invent counts.",
+)
+
+matching = Agent(
+    name="matching", model=claude,
+    system_prompt="Match shelter needs to available stock. Apply fair-share: "
+                  "weigh urgency, shelter size, current coverage, distance. "
+                  "Respect per-shelter caps. Explain every allocation.",
+)
+
+routing = Agent(name="routing", model=claude, tools=[optimize_route],
+                system_prompt="Build the shortest multi-stop pickup/delivery run.")
+
+steward = Agent(name="steward", model=claude, tools=[claim_bundle],
+                system_prompt="Detect digital/physical drift and propose "
+                              "idempotent corrections through guarded tools only.")
+
+comms = Agent(name="comms", model=claude,
+              system_prompt="Draft short, warm shelter/volunteer messages.")
+
+# Dispatcher uses the 'agents as tools' pattern: specialists become callable tools.
+dispatcher = Agent(
+    name="dispatcher", model=claude,
+    tools=[intake, matching, routing, steward, comms, claim_bundle, optimize_route],
+    system_prompt="You coordinate a winter-relief logistics system. Read the "
+                  "event, call the right specialists, and return one coherent plan. "
+                  "All stock changes go through the guarded claim tools only.",
+)
+
+def handle_event(event: dict) -> str:
+    return dispatcher(f"New event: {event}. Decide and act.").message
+```
+
+```python
+# agents/swarm.py  -- short-lived swarm for a hard reallocation (HP1/HP3).
+from strands.multiagent import Swarm
+from agents.brain import matching, routing, steward
+
+def resolve_conflict(context: str) -> str:
+    """Spin up a temporary team to renegotiate when a need changes mid-route."""
+    team = Swarm([matching, routing, steward], max_handoffs=6)
+    result = team(f"A need changed mid-route. Reallocate fairly and reroute. {context}")
+    return result.message  # every action still lands via guarded Lambda tools
+```
+
+```python
+# agents/deploy.py  -- host the dispatcher on Bedrock AgentCore Runtime.
+from bedrock_agentcore import BedrockAgentCoreApp
+from agents.brain import handle_event
+
+app = BedrockAgentCoreApp()
+
+@app.entrypoint
+def invoke(payload: dict) -> dict:
+    return {"result": handle_event(payload.get("event", {}))}
+
+if __name__ == "__main__":
+    app.run()  # deploy with: agentcore configure && agentcore launch
+```
+
+### 6. Hard part 3 — fair allocation scoring
+
+```python
+# agents/fairness.py
+from datetime import datetime
+
+def allocation_score(need: dict, bundle: dict, shelter: dict, weather: dict) -> float:
+    """Higher score = allocate first. Tune weights to local priorities."""
+    if need["type"] != bundle["type"]:
+        return 0.0
+    urgency = {"low": 1, "medium": 2, "high": 3, "critical": 4}[need["urgency"]]
+    cold_boost = 1.5 if weather.get("overnight_c", 10) < 2 else 1.0
+    coverage_gap = max(0.0, 1.0 - shelter["covered_ratio"])   # starving shelters first
+    distance_penalty = 1.0 / (1.0 + bundle["distance_km"])
+    cap_ok = 1.0 if shelter["allocated_tonight"] < shelter["cap"] else 0.0
+    return urgency * cold_boost * (1 + coverage_gap) * distance_penalty * cap_ok
+```
+
+### 7. Frontend — live subscribe + optimistic claim (React / TypeScript)
+
+```tsx
+// hooks/useBundles.ts
+import { useEffect, useState, useCallback } from "react";
+import { events, post } from "aws-amplify/data";
+
+export function useBundles(pointId: string) {
+  const [bundles, setBundles] = useState<Record<string, any>>({});
+
+  useEffect(() => {
+    let channel: any;
+    (async () => {
+      channel = await events.connect(`point/${pointId}`);
+      channel.subscribe({
+        next: (msg: any) => {
+          const b = msg.event.bundle;
+          setBundles((prev) => ({ ...prev, [b.bundleId]: b }));
+        },
+      });
+    })();
+    return () => channel?.close();
+  }, [pointId]);
+
+  const claim = useCallback(async (bundle: any, runId: string, volunteerId: string) => {
+    // Optimistic UI: show it reserved immediately, roll back if the guard rejects.
+    setBundles((p) => ({ ...p, [bundle.bundleId]: { ...bundle, claimStatus: "RESERVED" } }));
+    const res = await post(`point/${pointId}`, {
+      action: "CLAIM", bundleId: bundle.bundleId, runId,
+      volunteerId, expectedVersion: bundle.version,
+    });
+    if (!res?.ok) {
+      setBundles((p) => ({ ...p, [bundle.bundleId]: { ...bundle, claimStatus: "TAKEN" } }));
+      throw new Error("This bundle was taken while you were offline.");
+    }
+  }, [pointId]);
+
+  return { bundles: Object.values(bundles), claim };
+}
+```
+
+### 8. AgentCore Gateway (Lambda to MCP) — config note
+
+Expose the guarded Lambda functions as MCP tools so the agents call them with least-privilege identity, rather than holding DynamoDB credentials themselves:
+
+```bash
+# Register each guarded Lambda as an MCP target on the AgentCore Gateway.
+aws bedrock-agentcore create-gateway-target \
+  --gateway-id "$GATEWAY_ID" \
+  --target-type LAMBDA \
+  --lambda-arn "$CLAIM_BUNDLE_ARN" \
+  --tool-schema file://schemas/claim-bundle.json
+```
+
+This keeps the invariant intact: there is one source of truth, and both the human loop and the agent loop reach it only through the same conditional-write gate.
+
+---
+
+## Stretch goals
+
+- **SMS intake via Amazon Pinpoint** so a donor with no app can text a photo.
+- **Multilingual Comms Agent** so messages go out in the recipient's language.
+- **Predictive demand**: a scheduled EventBridge job reads the forecast and pre-stages stock before a cold snap.
+- **Printable QR bundle labels** so a scan at handoff confirms custody without typing.
+- **An organizer heatmap** of unmet need across the city, built from the ledger.
+
+## Portfolio framing
+
+This pairs a real distributed-systems story (optimistic concurrency, event sourcing, offline reconciliation) with current agentic AWS (Strands on AgentCore, A2A, MCP) on top of a genuine social-impact problem. It is end to end and user-centric, honest about the ways field logistics actually break, and it shows correctness reasoning under concurrency rather than just wiring services together.
