@@ -3,6 +3,6 @@
   "compilerOptions": {
     "baseUrl": "."
   },
-  "include": ["packages/**/*.ts", "vitest.config.ts"],
-  "exclude": ["node_modules", "**/dist", "**/cdk.out"]
+  "include": ["packages/**/*.ts", "infra/**/*.ts", "vitest.config.ts"],
+  "exclude": ["node_modules", "**/dist", "**/cdk.out", "amplify", "web"]
 }

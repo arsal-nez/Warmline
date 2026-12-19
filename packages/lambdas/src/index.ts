@@ -1,0 +1,11 @@
+/**
+ * @warmline/lambdas public surface — handlers and the shared libs they build
+ * on. Amplify function adapters and the agents' tool shims import from here.
+ */
+export * from "./lib/authz.js";
+export * from "./lib/ddb.js";
+export * from "./lib/errors.js";
+export * from "./lib/http.js";
+export * from "./lib/publish.js";
+export * from "./handlers/claim-bundle.js";
+export * from "./handlers/claim-run.js";

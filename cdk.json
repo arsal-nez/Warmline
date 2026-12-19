@@ -1,0 +1,8 @@
+{
+  "app": "npx tsx infra/bin/warmline.ts",
+  "output": "cdk.out",
+  "context": {
+    "@aws-cdk/core:newStyleStackSynthesis": true,
+    "aws-cdk:enableDiffNoFail": true
+  }
+}

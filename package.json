@@ -18,13 +18,19 @@
     "lint": "eslint ."
   },
   "devDependencies": {
+    "@aws-amplify/backend": "^1.25.1",
+    "@aws-amplify/backend-cli": "^1.10.1",
     "@aws-sdk/client-dynamodb": "^3.726.0",
     "@aws-sdk/lib-dynamodb": "^3.726.0",
     "@types/aws-lambda": "^8.10.147",
     "@types/node": "^22.10.5",
+    "aws-cdk": "^2.1151.0",
+    "aws-cdk-lib": "^2.279.0",
+    "constructs": "^10.8.1",
     "esbuild": "^0.24.2",
     "eslint": "^9.17.0",
     "testcontainers": "^10.16.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.19.1",
     "vitest": "^2.1.8"
