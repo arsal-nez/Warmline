@@ -4,6 +4,7 @@
  */
 
 export const LIVE_EVENT_TYPES = [
+  "BUNDLE_ADDED",
   "BUNDLE_CLAIMED",
   "BUNDLE_UPDATED",
   "NEED_POSTED",
