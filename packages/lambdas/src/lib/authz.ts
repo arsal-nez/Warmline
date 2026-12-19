@@ -49,6 +49,13 @@ export function assertGroup(claims: Claims, group: Role | string): void {
   }
 }
 
+/** Throw unless the caller is in at least one of the given groups. */
+export function assertAnyGroup(claims: Claims, groups: readonly string[]): void {
+  if (!groups.some((g) => claims.groups.includes(g))) {
+    throw new ForbiddenError(`requires one of groups: ${groups.join(", ")}`);
+  }
+}
+
 /**
  * Throw unless the caller owns the resource. Organizers may override ownership
  * checks (they coordinate the whole operation), so they pass regardless.
