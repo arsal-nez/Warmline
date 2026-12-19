@@ -4,11 +4,19 @@
  * wired into the Amplify Gen 2 backend for the real deploy.
  */
 import { App, Stack } from "aws-cdk-lib";
+import { WarmlineEventsApi } from "../lib/events-api.js";
 import { WarmlineTable } from "../lib/table.js";
 
 const app = new App();
 const stack = new Stack(app, "WarmlineInfra");
 
 new WarmlineTable(stack, "WarmlineData");
+
+// Placeholder identity values: the standalone app exists only to synth-verify
+// the constructs offline; the real user pool is wired in amplify/backend.ts.
+new WarmlineEventsApi(stack, "WarmlineEvents", {
+  userPoolId: "us-east-1_PLACEHOLDER",
+  region: "us-east-1",
+});
 
 app.synth();

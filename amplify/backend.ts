@@ -1,4 +1,5 @@
 import { defineBackend } from "@aws-amplify/backend";
+import { WarmlineEventsApi } from "../infra/lib/events-api.js";
 import { WarmlineHttpApi } from "../infra/lib/http-api.js";
 import { WarmlineTable } from "../infra/lib/table.js";
 import { auth } from "./auth/resource.js";
@@ -22,11 +23,20 @@ const stack = backend.createStack("warmline-core");
 // Single source of truth.
 const data = new WarmlineTable(stack, "WarmlineData");
 
-// The guarded writers get least-privilege table access + the table name.
+// Serverless WebSockets for live updates.
+const events = new WarmlineEventsApi(stack, "WarmlineEvents", {
+  userPoolId: backend.auth.resources.userPool.userPoolId,
+  region: stack.region,
+});
+
+// The guarded writers get least-privilege table access + the table name, plus
+// the Events endpoint/key so they can broadcast changes.
 const writers = [backend.claimBundleFn, backend.claimRunFn];
 for (const fn of writers) {
   data.table.grantReadWriteData(fn.resources.lambda);
   fn.addEnvironment("TABLE", data.table.tableName);
+  fn.addEnvironment("EVENTS_API_HTTP_ENDPOINT", events.httpEndpoint);
+  fn.addEnvironment("EVENTS_API_KEY", events.apiKey);
 }
 
 // Authenticated HTTP surface for the write path.
@@ -44,5 +54,8 @@ backend.addOutput({
     apiUrl: api.url,
     tableName: data.table.tableName,
     region: stack.region,
+    eventsHttpEndpoint: events.httpEndpoint,
+    eventsRealtimeEndpoint: events.realtimeEndpoint,
+    eventsApiKey: events.apiKey,
   },
 });
