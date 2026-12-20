@@ -19,11 +19,18 @@ export function RunnerView() {
         : undefined,
     [],
   );
-  const { bundles, claim } = useBundles(DEMO_POINT_ID, subscribe ? { subscribe } : {});
+  const { bundles, claim, deliver } = useBundles(DEMO_POINT_ID, subscribe ? { subscribe } : {});
   const runId = useMemo(() => `run-${Math.random().toString(36).slice(2, 8)}`, []);
   const me = getDevIdentity();
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+
+  // My run: bundles I hold that are still out for delivery.
+  const myRun = bundles.filter(
+    (b) =>
+      b.claimedBy === me?.sub &&
+      (b.claimStatus === "RESERVED" || b.claimStatus === "IN_TRANSIT"),
+  );
 
   async function onClaim(bundle: UiBundle) {
     setError(null);
@@ -33,6 +40,17 @@ export function RunnerView() {
       setNote(`Reserved ${bundle.count}× ${bundle.type}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not claim this bundle.");
+    }
+  }
+
+  async function onDeliver(bundle: UiBundle) {
+    setError(null);
+    setNote(null);
+    try {
+      await deliver(bundle, me?.sub ?? "anon");
+      setNote(`Delivered ${bundle.count}× ${bundle.type}. 🧣`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not mark delivered.");
     }
   }
 
@@ -74,6 +92,24 @@ export function RunnerView() {
           );
         })}
         {bundles.length === 0 && <li className="muted">No stock yet.</li>}
+      </ul>
+
+      <h2>My run</h2>
+      <ul aria-label="My run" className="cards">
+        {myRun.map((b) => (
+          <li key={b.bundleId} className="card">
+            <strong>{`${b.count}× ${b.type}`}</strong>
+            <span key={b.claimStatus} className={`badge status-${b.claimStatus}`}>
+              {b.claimStatus}
+            </span>
+            <button type="button" onClick={() => void onDeliver(b)}>
+              Mark delivered
+            </button>
+          </li>
+        ))}
+        {myRun.length === 0 && (
+          <li className="muted">Claim a bundle to start your run.</li>
+        )}
       </ul>
     </section>
   );

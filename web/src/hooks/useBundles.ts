@@ -15,9 +15,18 @@ export interface ClaimPayload {
   expectedVersion: number;
 }
 
+export interface DeliverPayload {
+  pointId: string;
+  bundleId: string;
+  volunteerId: string;
+  expectedVersion: number;
+}
+
 export interface UseBundlesDeps {
   /** Perform the guarded claim (defaults to POST /claim-bundle). */
   claim?: (payload: ClaimPayload) => Promise<{ ok: boolean }>;
+  /** Perform the guarded delivery (defaults to POST /deliver-bundle). */
+  deliver?: (payload: DeliverPayload) => Promise<{ ok: boolean }>;
   /** Subscribe to live bundle updates (defaults to AppSync Events). */
   subscribe?: (
     channel: string,
@@ -27,6 +36,10 @@ export interface UseBundlesDeps {
 
 async function defaultClaim(payload: ClaimPayload): Promise<{ ok: boolean }> {
   return callApi<{ ok: boolean }>("/claim-bundle", payload);
+}
+
+async function defaultDeliver(payload: DeliverPayload): Promise<{ ok: boolean }> {
+  return callApi<{ ok: boolean }>("/deliver-bundle", payload);
 }
 
 function defaultSubscribe(
@@ -75,6 +88,7 @@ export function useBundles(pointId: string, deps: UseBundlesDeps = {}) {
   const [bundles, setBundles] = useState<Record<string, UiBundle>>({});
   const subscribe = deps.subscribe ?? defaultSubscribe;
   const claimFn = deps.claim ?? defaultClaim;
+  const deliverFn = deps.deliver ?? defaultDeliver;
 
   useEffect(() => {
     const unsub = subscribe(pointChannel(pointId), (b) => {
@@ -114,5 +128,30 @@ export function useBundles(pointId: string, deps: UseBundlesDeps = {}) {
     [pointId, claimFn],
   );
 
-  return { bundles: Object.values(bundles), claim };
+  const deliver = useCallback(
+    async (bundle: UiBundle, volunteerId: string) => {
+      // Optimistic: mark delivered right away; the server's guarded write is the
+      // referee and the live update corrects the version.
+      setBundles((prev) => ({
+        ...prev,
+        [bundle.bundleId]: { ...bundle, claimStatus: "DELIVERED" },
+      }));
+
+      const res = await deliverFn({
+        pointId,
+        bundleId: bundle.bundleId,
+        volunteerId,
+        expectedVersion: bundle.version,
+      });
+
+      if (!res.ok) {
+        setBundles((prev) => ({ ...prev, [bundle.bundleId]: bundle }));
+        throw new Error("Could not mark delivered — it may have changed.");
+      }
+      return res;
+    },
+    [pointId, deliverFn],
+  );
+
+  return { bundles: Object.values(bundles), claim, deliver };
 }

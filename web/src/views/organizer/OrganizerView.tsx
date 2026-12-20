@@ -40,7 +40,10 @@ export function OrganizerView() {
   const { needs } = useNeeds(DEMO_SHELTER_ID, needsSub ? { subscribe: needsSub } : {});
 
   const available = bundles.filter((b) => b.claimStatus === "AVAILABLE");
-  const reserved = bundles.filter((b) => b.claimStatus !== "AVAILABLE");
+  const delivered = bundles.filter((b) => b.claimStatus === "DELIVERED");
+  const reserved = bundles.filter(
+    (b) => b.claimStatus === "RESERVED" || b.claimStatus === "IN_TRANSIT",
+  );
   const openNeeds = needs.filter((n) => n.status === "OPEN");
   const unmetScore = openNeeds.reduce(
     (sum, n) => sum + n.qty * URGENCY_WEIGHT[n.urgency],
@@ -74,7 +77,11 @@ export function OrganizerView() {
         </div>
         <div className="stat">
           <span className="stat-num">{reserved.length}</span>
-          <span className="muted">reserved / out</span>
+          <span className="muted">reserved / en route</span>
+        </div>
+        <div className="stat">
+          <span className="stat-num">{delivered.length}</span>
+          <span className="muted">delivered</span>
         </div>
         <div className="stat">
           <span className="stat-num">{openNeeds.length}</span>

@@ -13,6 +13,7 @@ import {
   claimBundle,
   claimRun,
   confirmIntake,
+  deliverBundle,
   errorToResponse,
   postNeed,
   updateNeed,
@@ -179,6 +180,14 @@ export function startServer(deps: ServerDeps): { server: Server; bus: LiveBus; u
       const claims = buildDevClaims(req.headers);
       const body = await readJson(req);
       const result = await claimBundle(body as never, claims, { doc, tableName, publish });
+      send(res, 200, result);
+      return;
+    }
+
+    if (req.method === "POST" && path === "/deliver-bundle") {
+      const claims = buildDevClaims(req.headers);
+      const body = await readJson(req);
+      const result = await deliverBundle(body as never, claims, { doc, tableName, publish });
       send(res, 200, result);
       return;
     }
