@@ -4,7 +4,7 @@ export default defineWorkspace([
   {
     test: {
       name: "node",
-      include: ["packages/**/test/**/*.test.ts"],
+      include: ["packages/**/test/**/*.test.ts", "dev/test/**/*.test.ts"],
       environment: "node",
       // Race/transaction tests spin up a DynamoDB Local container.
       testTimeout: 60_000,
