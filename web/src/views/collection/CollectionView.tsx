@@ -151,7 +151,9 @@ export function CollectionView({
           <li key={b.bundleId} className="card">
             <strong>{`${b.count}× ${b.type}`}</strong>
             <span className="muted">{b.condition}</span>
-            <span className="badge">{b.claimStatus}</span>
+            <span key={b.claimStatus} className={`badge status-${b.claimStatus}`}>
+              {b.claimStatus}
+            </span>
           </li>
         ))}
       </ul>

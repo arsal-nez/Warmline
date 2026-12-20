@@ -44,6 +44,10 @@ export function RunnerView() {
         guarded write is the referee, so a bundle can be reserved by exactly one
         runner even if two of you tap it at once.
       </p>
+      <p className="live">
+        <span className="live-dot" aria-hidden="true" />
+        Live
+      </p>
       {me && <p className="muted">You are {me.sub}.</p>}
 
       {error && (
@@ -60,7 +64,9 @@ export function RunnerView() {
             <li key={b.bundleId} className="card">
               <strong>{`${b.count}× ${b.type}`}</strong>
               <span className="muted">{b.condition}</span>
-              <span className="badge">{b.claimStatus}</span>
+              <span key={b.claimStatus} className={`badge status-${b.claimStatus}`}>
+                {b.claimStatus}
+              </span>
               <button type="button" disabled={!claimable} onClick={() => void onClaim(b)}>
                 {claimable ? "Claim" : "Taken"}
               </button>

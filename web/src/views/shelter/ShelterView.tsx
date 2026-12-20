@@ -88,7 +88,9 @@ export function ShelterView({
           <li key={n.needId} className="card">
             <strong>{`${n.qty}× ${n.type}`}</strong>
             <span className={`badge urgency-${n.urgency}`}>{n.urgency}</span>
-            <span className="muted">{n.status}</span>
+            <span key={n.status} className={`badge status-${n.status}`}>
+              {n.status}
+            </span>
           </li>
         ))}
       </ul>
