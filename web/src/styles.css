@@ -281,6 +281,24 @@ button:disabled {
 .log-row.kind-need { border-left-color: #ffb3b3; }
 .log-row.kind-update { border-left-color: var(--muted); }
 
+/* Inline row actions (e.g. shelter need management) */
+.row-actions {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+button.subtle {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid #28385c;
+}
+
+button.subtle:hover {
+  color: var(--text);
+  border-color: var(--danger);
+}
+
 .error {
   color: var(--danger);
   animation: shake 320ms var(--ease) both;

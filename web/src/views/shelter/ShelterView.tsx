@@ -24,7 +24,7 @@ export function ShelterView({
         : {}),
     [deps],
   );
-  const { needs, post } = useNeeds(shelterId, effectiveDeps);
+  const { needs, post, update } = useNeeds(shelterId, effectiveDeps);
 
   const [type, setType] = useState<Need["type"]>("kids-blanket");
   const [qty, setQty] = useState(10);
@@ -38,6 +38,20 @@ export function ShelterView({
       await post({ type, qty, urgency });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not post the need.");
+    }
+  }
+
+  // Manage a posted need through its lifecycle. The guarded update rides the
+  // need's version, so a stale edit fails cleanly instead of clobbering.
+  async function changeNeed(
+    need: Need,
+    patch: { status?: Need["status"]; qty?: number },
+  ) {
+    setError(null);
+    try {
+      await update({ needId: need.needId, expectedVersion: need.version, ...patch });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update the need.");
     }
   }
 
@@ -102,6 +116,23 @@ export function ShelterView({
             <span key={n.status} className={`badge status-${n.status}`}>
               {n.status}
             </span>
+            {(n.status === "OPEN" || n.status === "RESERVED") && (
+              <span className="row-actions">
+                <button
+                  type="button"
+                  onClick={() => void changeNeed(n, { status: "FULFILLED" })}
+                >
+                  Mark fulfilled
+                </button>
+                <button
+                  type="button"
+                  className="subtle"
+                  onClick={() => void changeNeed(n, { status: "CANCELLED" })}
+                >
+                  Cancel
+                </button>
+              </span>
+            )}
           </li>
         ))}
       </ul>
