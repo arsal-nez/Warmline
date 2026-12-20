@@ -7,7 +7,7 @@
  *
  * This module is inert in a real deployment (VITE_LOCAL_API unset).
  */
-import type { Bundle, LiveEvent } from "@warmline/shared";
+import type { Bundle, LiveEvent, Need } from "@warmline/shared";
 
 const LOCAL_API = (import.meta.env.VITE_LOCAL_API as string | undefined)?.replace(/\/$/, "");
 
@@ -72,6 +72,30 @@ export function subscribeSSE(channel: string, onBundle: (bundle: Bundle) => void
         for (const b of payload.bundles) onBundle(b);
       } else if (payload && typeof payload.bundleId === "string") {
         onBundle(payload as Bundle);
+      }
+    } catch {
+      /* ignore malformed frames */
+    }
+  };
+  return () => es.close();
+}
+
+/**
+ * Subscribe to a shelter channel over SSE. Calls `onNeed` for every need carried
+ * by any event — the initial snapshot (needs[]) and each live update (a single
+ * need from NEED_POSTED / NEED_UPDATED). Returns an unsubscribe function.
+ */
+export function subscribeNeedsSSE(channel: string, onNeed: (need: Need) => void): () => void {
+  if (!LOCAL_API) return () => {};
+  const es = new EventSource(`${LOCAL_API}/events?channel=${encodeURIComponent(channel)}`);
+  es.onmessage = (msg) => {
+    try {
+      const event = JSON.parse(msg.data) as LiveEvent;
+      const payload = event.payload as { needs?: Need[] } & Partial<Need>;
+      if (payload && Array.isArray(payload.needs)) {
+        for (const n of payload.needs) onNeed(n);
+      } else if (payload && typeof payload.needId === "string") {
+        onNeed(payload as Need);
       }
     } catch {
       /* ignore malformed frames */

@@ -1,7 +1,8 @@
 import { ITEM_TYPES, type Need, URGENCIES } from "@warmline/shared";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useMemo, useState } from "react";
 import { useOptionalSession } from "../../auth.js";
 import { type UseNeedsDeps, useNeeds } from "../../hooks/useNeeds.js";
+import { isLocal, subscribeNeedsSSE } from "../../local.js";
 
 /** Shelter view — post and update needs, watch them get met. */
 export function ShelterView({
@@ -13,7 +14,17 @@ export function ShelterView({
 } = {}) {
   const session = useOptionalSession();
   const shelterId = shelterIdProp ?? session?.sub ?? "demo-shelter";
-  const { needs, post } = useNeeds(shelterId, deps);
+  // In local mode, stream needs over SSE so posts appear live across tabs. An
+  // explicit `deps` prop (tests) always wins.
+  const effectiveDeps = useMemo<UseNeedsDeps>(
+    () =>
+      deps ??
+      (isLocal()
+        ? { subscribe: (ch, onEvent) => subscribeNeedsSSE(ch, onEvent) }
+        : {}),
+    [deps],
+  );
+  const { needs, post } = useNeeds(shelterId, effectiveDeps);
 
   const [type, setType] = useState<Need["type"]>("kids-blanket");
   const [qty, setQty] = useState(10);
