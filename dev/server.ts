@@ -18,7 +18,9 @@ import {
   postNeed,
   updateNeed,
 } from "@warmline/lambdas";
+import { DASHBOARD_CHANNEL } from "@warmline/shared";
 import type { Bundle, Need } from "@warmline/shared";
+import { type AuditEntry, toAuditLine } from "./audit.js";
 import { buildDevClaims } from "./dev-auth.js";
 import { LiveBus } from "./live-bus.js";
 import { type ProposeDeps, proposeIntakeText } from "./intake-propose.js";
@@ -120,8 +122,34 @@ export function startServer(deps: ServerDeps): { server: Server; bus: LiveBus; u
   const port = deps.port ?? 8787;
   const bus = new LiveBus();
   const propose = bedrockDeps();
-  const publish = (channel: string, event: Parameters<LiveBus["publish"]>[1]) =>
-    bus.publish(channel, event);
+
+  // Audit log: a bounded ring buffer of recent mutations, broadcast live on the
+  // dashboard channel. Every real write flows through `publish`, so deriving the
+  // audit entry here captures them all in one place.
+  const ledger: AuditEntry[] = [];
+  let auditSeq = 0;
+  const publish = (
+    channel: string,
+    event: Parameters<LiveBus["publish"]>[1],
+  ): Promise<void> => {
+    void bus.publish(channel, event);
+    const line = toAuditLine(event);
+    if (line) {
+      const entry: AuditEntry = {
+        id: `a${++auditSeq}`,
+        at: event.at ?? new Date().toISOString(),
+        ...line,
+      };
+      ledger.push(entry);
+      if (ledger.length > 50) ledger.shift();
+      void bus.publish(DASHBOARD_CHANNEL, {
+        type: "DASHBOARD",
+        payload: entry,
+        at: entry.at,
+      });
+    }
+    return Promise.resolve();
+  };
 
   const server = createServer((req, res) => {
     void handle(req, res).catch((err) => {
@@ -165,6 +193,11 @@ export function startServer(deps: ServerDeps): { server: Server; bus: LiveBus; u
         const shelterId = channel.slice("shelter/".length);
         const needs = await listNeeds(doc, tableName, shelterId);
         write({ type: "NEED_UPDATED", payload: { shelterId, needs }, at: new Date().toISOString() });
+      } else if (channel === DASHBOARD_CHANNEL) {
+        // Replay recent activity so a freshly opened dashboard is not blank.
+        for (const entry of ledger) {
+          write({ type: "DASHBOARD", payload: entry, at: entry.at });
+        }
       }
 
       const off = bus.subscribe(channel, write);

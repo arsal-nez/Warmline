@@ -1,8 +1,14 @@
 import type { Bundle, Need, Urgency } from "@warmline/shared";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useBundles } from "../../hooks/useBundles.js";
 import { useNeeds } from "../../hooks/useNeeds.js";
-import { isLocal, subscribeNeedsSSE, subscribeSSE } from "../../local.js";
+import {
+  type AuditEntry,
+  isLocal,
+  subscribeAudit,
+  subscribeNeedsSSE,
+  subscribeSSE,
+} from "../../local.js";
 
 const DEMO_POINT_ID = "demo-point";
 const DEMO_SHELTER_ID = "demo-shelter";
@@ -38,6 +44,17 @@ export function OrganizerView() {
 
   const { bundles } = useBundles(DEMO_POINT_ID, bundleSub ? { subscribe: bundleSub } : {});
   const { needs } = useNeeds(DEMO_SHELTER_ID, needsSub ? { subscribe: needsSub } : {});
+
+  // Live activity feed — newest first, de-duplicated across snapshot replays.
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  useEffect(() => {
+    if (!isLocal()) return;
+    return subscribeAudit((entry) =>
+      setAudit((prev) =>
+        prev.some((e) => e.id === entry.id) ? prev : [entry, ...prev].slice(0, 30),
+      ),
+    );
+  }, []);
 
   const available = bundles.filter((b) => b.claimStatus === "AVAILABLE");
   const delivered = bundles.filter((b) => b.claimStatus === "DELIVERED");
@@ -122,6 +139,19 @@ export function OrganizerView() {
           </li>
         ))}
         {openNeeds.length === 0 && <li className="muted">No open needs.</li>}
+      </ul>
+
+      <h2>Activity</h2>
+      <ul aria-label="Activity log" className="log">
+        {audit.map((e) => (
+          <li key={e.id} className={`log-row kind-${e.kind}`}>
+            <span className="log-time">
+              {new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+            </span>
+            <span className="log-text">{e.text}</span>
+          </li>
+        ))}
+        {audit.length === 0 && <li className="muted">No activity yet.</li>}
       </ul>
     </section>
   );

@@ -7,6 +7,7 @@
  *
  * This module is inert in a real deployment (VITE_LOCAL_API unset).
  */
+import { DASHBOARD_CHANNEL } from "@warmline/shared";
 import type { Bundle, LiveEvent, Need } from "@warmline/shared";
 
 const LOCAL_API = (import.meta.env.VITE_LOCAL_API as string | undefined)?.replace(/\/$/, "");
@@ -72,6 +73,37 @@ export function subscribeSSE(channel: string, onBundle: (bundle: Bundle) => void
         for (const b of payload.bundles) onBundle(b);
       } else if (payload && typeof payload.bundleId === "string") {
         onBundle(payload as Bundle);
+      }
+    } catch {
+      /* ignore malformed frames */
+    }
+  };
+  return () => es.close();
+}
+
+/** One line in the organizer's live activity feed. */
+export interface AuditEntry {
+  id: string;
+  at: string;
+  kind: string;
+  text: string;
+}
+
+/**
+ * Subscribe to the organizer dashboard's activity feed over SSE. Calls `onEntry`
+ * for the replayed recent history on connect and for each live mutation after.
+ */
+export function subscribeAudit(onEntry: (entry: AuditEntry) => void): () => void {
+  if (!LOCAL_API) return () => {};
+  const es = new EventSource(
+    `${LOCAL_API}/events?channel=${encodeURIComponent(DASHBOARD_CHANNEL)}`,
+  );
+  es.onmessage = (msg) => {
+    try {
+      const event = JSON.parse(msg.data) as LiveEvent;
+      const payload = event.payload as Partial<AuditEntry> | undefined;
+      if (payload && typeof payload.id === "string" && typeof payload.text === "string") {
+        onEntry(payload as AuditEntry);
       }
     } catch {
       /* ignore malformed frames */

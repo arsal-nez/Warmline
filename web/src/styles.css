@@ -245,6 +245,42 @@ button:disabled {
   line-height: 1.1;
 }
 
+/* Organizer activity feed */
+.log {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: grid;
+  gap: 1px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.log-row {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-left: 3px solid #28385c;
+  animation: card-in var(--dur-fast) var(--ease) both;
+}
+
+.log-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.82rem;
+  flex: 0 0 auto;
+}
+
+.log-text { color: var(--text); }
+
+.log-row.kind-intake { border-left-color: var(--accent-2); }
+.log-row.kind-claim { border-left-color: var(--accent); }
+.log-row.kind-deliver { border-left-color: #6ee7b7; }
+.log-row.kind-need { border-left-color: #ffb3b3; }
+.log-row.kind-update { border-left-color: var(--muted); }
+
 .error {
   color: var(--danger);
   animation: shake 320ms var(--ease) both;
