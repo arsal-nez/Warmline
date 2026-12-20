@@ -14,4 +14,5 @@ export * from "./handlers/presigned-upload.js";
 export * from "./handlers/post-need.js";
 export * from "./handlers/update-need.js";
 export * from "./handlers/intake-confirm.js";
+export * from "./handlers/propose-intake.js";
 export * from "./lib/bedrock.js";
