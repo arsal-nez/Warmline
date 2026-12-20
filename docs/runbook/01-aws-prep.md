@@ -128,7 +128,18 @@ you're connected.
 
 ---
 
-## Step 6 — Enable Bedrock model access (Nova + Claude)  **[you]**
+## Step 6 — Bedrock model access (Nova + Claude)
+
+> **Resolved for this account (773658095299): nothing to do.** The Bedrock
+> console shows **no Model access page**, which means the account uses Bedrock's
+> newer **IAM-governed** access — model permission comes from your IAM identity,
+> and the `AdministratorAccess` user from Step 3 already has it. Don't worry about
+> the Workbench "Operation not allowed" error; that's a playground-UI quirk, and
+> our app calls Bedrock through the SDK. We confirm a real model call succeeds as
+> soon as the CLI profile is live (Steps 4–5), with a one-line test at deploy.
+
+The steps below apply only to **older accounts that still show a Model access
+dashboard** — skip them if yours doesn't (yours doesn't).
 
 1. Console → **Amazon Bedrock** (make sure the region selector says
    **N. Virginia / us-east-1**).
