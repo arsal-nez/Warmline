@@ -1,4 +1,5 @@
 import { Amplify } from "aws-amplify";
+import { isLocal, localApiUrl } from "./local.js";
 
 export interface WarmlineConfig {
   region?: string;
@@ -68,7 +69,10 @@ export function configureAmplify(): WarmlineConfig | null {
 }
 
 export function getConfig(): WarmlineConfig | null {
-  return cachedConfig;
+  if (cachedConfig) return cachedConfig;
+  // Local-dev harness: no amplify_outputs.json, config comes from VITE_LOCAL_API.
+  if (isLocal()) return { apiUrl: localApiUrl(), region: "us-east-1" };
+  return null;
 }
 
 /** Whether a real backend is configured (vs. local dev preview). */

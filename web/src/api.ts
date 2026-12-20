@@ -1,7 +1,14 @@
 import { getConfig } from "./amplify.js";
+import { getDevIdentity, isLocal } from "./local.js";
 
-/** Build the Authorization header from the current Cognito session, if any. */
+/** Build the identity header(s) for a guarded call. */
 export async function authHeader(): Promise<Record<string, string>> {
+  if (isLocal()) {
+    const id = getDevIdentity();
+    return id
+      ? { "x-warmline-sub": id.sub, "x-warmline-groups": id.groups.join(",") }
+      : {};
+  }
   try {
     const { fetchAuthSession } = await import("aws-amplify/auth");
     const session = await fetchAuthSession();

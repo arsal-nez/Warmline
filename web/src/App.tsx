@@ -3,10 +3,18 @@ import { useState } from "react";
 import { RoleView } from "./RoleView.js";
 import { useAuth } from "./auth.js";
 import { SignIn } from "./components/SignIn.js";
+import { setDevRole as persistDevIdentity } from "./local.js";
 
 export function App() {
   const { session, loading, configured, signOut } = useAuth();
   const [devRole, setDevRole] = useState<Role | null>(null);
+
+  // In dev/local mode, picking a role also sets this tab's dev identity so
+  // guarded calls carry a volunteer id (and two tabs get distinct ids).
+  const pickRole = (role: Role) => {
+    persistDevIdentity(role);
+    setDevRole(role);
+  };
 
   if (loading) {
     return (
@@ -21,7 +29,7 @@ export function App() {
     return (
       <main className="app">
         <Header email="dev preview" />
-        <RoleView role={devRole} onPickRole={setDevRole} />
+        <RoleView role={devRole} onPickRole={pickRole} />
       </main>
     );
   }
